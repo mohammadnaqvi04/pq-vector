@@ -38,3 +38,13 @@ harness = false
 name = "query"
 path = "benches/query.rs"
 harness = false
+
+[[bench]]
+name = "multi_file"
+path = "benches/multi_file.rs"
+harness = false
+
+[[bench]]
+name = "sift1m"
+path = "benches/sift1m.rs"
+harness = false

@@ -147,6 +147,17 @@ impl IvfIndex {
             .map(|(idx, _)| idx)
             .collect()
     }
+
+    pub(crate) fn min_centroid_distance_squared(&self, query: &[f32]) -> f32 {
+        (0..self.n_clusters.as_usize())
+            .map(|i| {
+                let centroid_start = i * self.dim.as_usize();
+                let centroid =
+                    &self.centroids[centroid_start..centroid_start + self.dim.as_usize()];
+                squared_l2_distance(query, centroid)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
 }
 
 pub(crate) fn build_ivf_index(

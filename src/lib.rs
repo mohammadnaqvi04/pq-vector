@@ -34,5 +34,7 @@
 
 pub mod df_vector;
 pub mod ivf;
+pub mod multi_file;
 
 pub use ivf::{ClusterCount, IndexBuilder, SearchResult, TopkBuilder, has_pq_vector_index};
+pub use multi_file::{FederatedSearchBuilder, FederatedSearchResult, FederatedSearchStats, GlobalIndex, GlobalIndexBuilder, GlobalSearchResult, GlobalSearchStats};
