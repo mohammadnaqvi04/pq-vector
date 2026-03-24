@@ -100,14 +100,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         100.0 * federated_bench.total_files_pruned as f64 / (NUM_QUERIES * num_files) as f64
     );
 
-    let global_nprobe = NPROBE * num_files;
     println!("\n=== Global Index Search Benchmark ===");
-    println!("Using nprobe={} (scaled by {} files)", global_nprobe, num_files);
+    println!("Using nprobe={} (same as federated)", NPROBE);
     let global_bench = run_global_benchmark(
         &global_index,
         &queries,
         K,
-        global_nprobe,
+        NPROBE,
     ).await?;
 
     let global_avg_time = global_bench.times.iter().sum::<Duration>() / global_bench.times.len() as u32;
@@ -131,7 +130,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!(
         "| Global    | {:>6} | {:>10.2?} | {:>9.2?} | {:>7.2}% |",
-        global_nprobe, global_build_time, global_avg_time, global_recall * 100.0
+        NPROBE, global_build_time, global_avg_time, global_recall * 100.0
     );
 
     println!("\nSpeedup (Global vs Federated): {:.2}x",
