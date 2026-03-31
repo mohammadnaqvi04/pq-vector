@@ -1,8 +1,12 @@
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::fs::File;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+
+use parquet::file::reader::FileReader;
+use parquet::file::serialized_reader::SerializedFileReader;
 
 use crate::ivf::{TopkBuilder, read_index_from_parquet};
 
@@ -14,6 +18,24 @@ pub struct FederatedSearchResult {
     pub distance: f32,
 }
 
+/// Time range for temporal filtering
+#[derive(Debug, Clone, Copy)]
+pub struct TimeRange {
+    pub min: f64,
+    pub max: f64,
+}
+
+impl TimeRange {
+    pub fn new(min: f64, max: f64) -> Self {
+        Self { min, max }
+    }
+
+    /// Check if this range overlaps with another
+    pub fn overlaps(&self, other: &TimeRange) -> bool {
+        self.min <= other.max && self.max >= other.min
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FederatedSearchBuilder<'a> {
     paths: Vec<PathBuf>,
@@ -21,6 +43,7 @@ pub struct FederatedSearchBuilder<'a> {
     k: Option<NonZeroUsize>,
     nprobe: Option<NonZeroUsize>,
     per_file_k: Option<NonZeroUsize>,
+    time_range: Option<TimeRange>,
 }
 
 impl<'a> FederatedSearchBuilder<'a> {
@@ -31,6 +54,7 @@ impl<'a> FederatedSearchBuilder<'a> {
             k: None,
             nprobe: None,
             per_file_k: None,
+            time_range: None,
         }
     }
 
@@ -47,6 +71,12 @@ impl<'a> FederatedSearchBuilder<'a> {
     pub fn per_file_k(mut self, per_file_k: usize) -> Result<Self, Box<dyn std::error::Error>> {
         self.per_file_k = Some(NonZeroUsize::new(per_file_k).ok_or("per_file_k must be > 0")?);
         Ok(self)
+    }
+
+    /// Set temporal filter: only search files whose time range overlaps [min_ts, max_ts]
+    pub fn time_range(mut self, min_ts: f64, max_ts: f64) -> Self {
+        self.time_range = Some(TimeRange::new(min_ts, max_ts));
+        self
     }
 
     pub async fn search(self) -> Result<Vec<FederatedSearchResult>, Box<dyn std::error::Error>> {
@@ -68,6 +98,7 @@ impl<'a> FederatedSearchBuilder<'a> {
             k,
             nprobe,
             per_file_k,
+            self.time_range,
         ).await
     }
 }
@@ -105,6 +136,35 @@ impl Ord for HeapItem {
 pub struct FederatedSearchStats {
     pub files_searched: usize,
     pub files_pruned: usize,
+    /// Files skipped due to time range filtering (not overlapping with query time range)
+    pub files_pruned_by_time: usize,
+}
+
+/// Read time range metadata from a parquet file's key-value metadata
+fn read_file_time_range(path: &Path) -> Option<TimeRange> {
+    let file = File::open(path).ok()?;
+    let reader = SerializedFileReader::new(file).ok()?;
+    let metadata = reader.metadata().file_metadata().key_value_metadata()?;
+
+    let mut min_ts: Option<f64> = None;
+    let mut max_ts: Option<f64> = None;
+
+    for kv in metadata {
+        if kv.key == "min_timestamp" {
+            if let Some(ref value) = kv.value {
+                min_ts = value.parse().ok();
+            }
+        } else if kv.key == "max_timestamp" {
+            if let Some(ref value) = kv.value {
+                max_ts = value.parse().ok();
+            }
+        }
+    }
+
+    match (min_ts, max_ts) {
+        (Some(min), Some(max)) => Some(TimeRange::new(min, max)),
+        _ => None,
+    }
 }
 
 async fn federated_search_with_stats(
@@ -113,12 +173,24 @@ async fn federated_search_with_stats(
     k: NonZeroUsize,
     nprobe: NonZeroUsize,
     per_file_k: NonZeroUsize,
+    time_range: Option<TimeRange>,
 ) -> Result<(Vec<FederatedSearchResult>, FederatedSearchStats), Box<dyn std::error::Error>> {
     let mut stats = FederatedSearchStats::default();
 
     let mut file_distances: Vec<(usize, PathBuf, f32)> = Vec::with_capacity(paths.len());
 
     for (file_idx, path) in paths.iter().enumerate() {
+        // Check time range first (cheap metadata read)
+        if let Some(ref query_time) = time_range {
+            if let Some(file_time) = read_file_time_range(path) {
+                if !query_time.overlaps(&file_time) {
+                    stats.files_pruned_by_time += 1;
+                    continue;
+                }
+            }
+            // If no metadata, include the file (conservative)
+        }
+
         let (index, _) = read_index_from_parquet(path)?;
         let min_dist_sq = index.min_centroid_distance_squared(query);
         let min_dist = min_dist_sq.sqrt();

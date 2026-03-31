@@ -48,3 +48,8 @@ harness = false
 name = "sift1m"
 path = "benches/sift1m.rs"
 harness = false
+
+[[bench]]
+name = "temporal"
+path = "benches/temporal.rs"
+harness = false
