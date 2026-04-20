@@ -53,3 +53,8 @@ harness = false
 name = "temporal"
 path = "benches/temporal.rs"
 harness = false
+
+[[bench]]
+name = "scalability"
+path = "benches/scalability.rs"
+harness = false
